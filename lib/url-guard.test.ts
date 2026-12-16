@@ -94,3 +94,19 @@ describe("safeFetchHtml", () => {
     ).rejects.toMatchObject({ code: "fetch_failed" });
   });
 });
+
+test("Content-Type의 charset으로 본문을 디코딩한다", async () => {
+  const bytes = new Uint8Array([0xb0, 0xa1]); // EUC-KR '가'
+  const f = vi.fn(async () =>
+    new Response(bytes, { status: 200, headers: { "content-type": "text/html; charset=euc-kr" } }),
+  );
+  const out = await safeFetchHtml(new URL("http://public.test/"), f as unknown as typeof fetch);
+  expect(out.html).toBe("가");
+});
+
+test("잘못된 Location 헤더는 접속 실패로 처리한다", async () => {
+  const f = vi.fn(async () => res(302, "", { location: "http://[bad" }));
+  await expect(
+    safeFetchHtml(new URL("http://public.test/"), f as unknown as typeof fetch),
+  ).rejects.toMatchObject({ code: "fetch_failed" });
+});

@@ -94,6 +94,17 @@ export async function assertPublicHost(hostname: string): Promise<void> {
   }
 }
 
+function decoderFor(res: Response): TextDecoder {
+  const charset = res.headers
+    .get("content-type")
+    ?.match(/charset=["']?([^;"'\s]+)/i)?.[1];
+  try {
+    return new TextDecoder(charset ?? "utf-8");
+  } catch {
+    return new TextDecoder();
+  }
+}
+
 async function readLimited(res: Response): Promise<string> {
   const declared = Number(res.headers.get("content-length"));
   if (declared > MAX_RESPONSE_BYTES) {
@@ -113,7 +124,7 @@ async function readLimited(res: Response): Promise<string> {
     }
     chunks.push(value);
   }
-  return new TextDecoder().decode(Buffer.concat(chunks));
+  return decoderFor(res).decode(Buffer.concat(chunks));
 }
 
 /** 리다이렉트를 직접 따라가며 매 단계의 호스트를 검사한다. */
@@ -141,7 +152,12 @@ export async function safeFetchHtml(
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get("location");
       await res.body?.cancel();
-      const next = location ? parseHttpUrl(new URL(location, url).href) : null;
+      let next: URL | null = null;
+      try {
+        next = location ? parseHttpUrl(new URL(location, url).href) : null;
+      } catch {
+        next = null;
+      }
       if (!next) {
         throw new ConvertError("fetch_failed", "잘못된 리다이렉트입니다.");
       }

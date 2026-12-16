@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   AlertCircleIcon,
   CheckIcon,
@@ -81,10 +81,13 @@ export function Converter() {
   const [preset, setPreset] = useState<string | null>(null);
   const [custom, setCustom] = useState("");
   const [copied, setCopied] = useState(false);
+  const requestId = useRef(0);
 
   const promptText = preset === CUSTOM ? custom : (preset ?? "");
 
   function reset() {
+    requestId.current++;
+    setBusy(false);
     setUrl("");
     setResult(null);
     setFailure(null);
@@ -112,6 +115,7 @@ export function Converter() {
     }
     setFailure(null);
     setBusy(true);
+    const id = ++requestId.current;
     try {
       const res = await fetch("/api/convert", {
         method: "POST",
@@ -119,6 +123,7 @@ export function Converter() {
         body: JSON.stringify({ url: url.trim() }),
       });
       const data = await res.json();
+      if (id !== requestId.current) return;
       if (res.ok) {
         setResult(data);
       } else if (data.error?.code === "invalid_url") {
@@ -144,19 +149,27 @@ export function Converter() {
         });
       }
     } catch {
+      if (id !== requestId.current) return;
       setFailure({
         kind: "alert",
         title: "페이지에 접속하지 못했습니다",
         message: "네트워크 상태를 확인하고 다시 시도해 주세요.",
       });
     } finally {
-      setBusy(false);
+      if (id === requestId.current) setBusy(false);
     }
   }
 
   async function copy() {
     if (!result) return;
-    await navigator.clipboard.writeText(result.markdown);
+    try {
+      await navigator.clipboard.writeText(result.markdown);
+    } catch {
+      toast.error("클립보드에 복사하지 못했습니다", {
+        description: "브라우저의 클립보드 권한을 확인해 주세요.",
+      });
+      return;
+    }
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
     toast.success("Markdown을 복사했습니다", {
