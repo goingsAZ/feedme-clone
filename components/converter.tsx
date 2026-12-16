@@ -1,6 +1,8 @@
 "use client";
 
 import { useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertCircleIcon,
   CheckIcon,
@@ -11,13 +13,15 @@ import {
   InfoIcon,
   LinkIcon,
   Loader2Icon,
+  BookmarkIcon,
+  BookmarkCheckIcon,
   XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
 import { MarkdownView } from "@/components/markdown-view";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -36,6 +40,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { ConvertResult } from "@/lib/convert";
+import { formatDate } from "@/lib/format-date";
 import {
   composeText,
   fitsInUrl,
@@ -62,18 +67,10 @@ function isHttpUrl(value: string) {
   }
 }
 
-function formatPublished(value: string | null) {
-  if (!value) return null;
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleDateString("ko-KR", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  });
-}
+type SaveState = "idle" | "saving" | "saved";
 
-export function Converter() {
+export function Converter({ signedIn }: { signedIn: boolean }) {
+  const [saveState, setSaveState] = useState<SaveState>("idle");
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ConvertResult | null>(null);
@@ -82,6 +79,8 @@ export function Converter() {
   const [custom, setCustom] = useState("");
   const [copied, setCopied] = useState(false);
   const requestId = useRef(0);
+  const saveToken = useRef(0);
+  const router = useRouter();
 
   const promptText = preset === CUSTOM ? custom : (preset ?? "");
 
@@ -94,6 +93,8 @@ export function Converter() {
     setPreset(null);
     setCustom("");
     setCopied(false);
+    setSaveState("idle");
+    saveToken.current++;
     toast.dismiss();
   }
 
@@ -102,6 +103,8 @@ export function Converter() {
     if (busy) return;
     toast.dismiss();
     setResult(null);
+    setSaveState("idle");
+    saveToken.current++;
     setPreset(null);
     setCustom("");
     if (!isHttpUrl(url)) {
@@ -157,6 +160,46 @@ export function Converter() {
       });
     } finally {
       if (id === requestId.current) setBusy(false);
+    }
+  }
+
+  async function save() {
+    if (!result || saveState !== "idle") return;
+    setSaveState("saving");
+    const token = saveToken.current;
+    try {
+      const res = await fetch("/api/saved-articles", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        // 프롬프트는 보내지 않는다. 저장하는 것은 변환 결과뿐이다.
+        body: JSON.stringify({
+          url: result.url,
+          host: result.host,
+          title: result.title,
+          author: result.author,
+          published: result.published,
+          markdown: result.markdown,
+        }),
+      });
+      if (res.status === 401) {
+        toast.error("로그인이 필요합니다", {
+          description: "로그인한 뒤 다시 저장해 주세요.",
+        });
+        if (token === saveToken.current) setSaveState("idle");
+        return;
+      }
+      if (!res.ok) throw new Error("save failed");
+      // 저장하는 사이 다른 URL을 변환했다면 지금 결과의 상태를 건드리지 않는다.
+      if (token === saveToken.current) setSaveState("saved");
+      toast.success("저장했습니다", {
+        description: "저장한 글 목록에서 다시 볼 수 있습니다.",
+        action: { label: "목록 보기", onClick: () => router.push("/saved") },
+      });
+    } catch {
+      if (token === saveToken.current) setSaveState("idle");
+      toast.error("저장하지 못했습니다", {
+        description: "잠시 후 저장 버튼을 다시 눌러 주세요.",
+      });
     }
   }
 
@@ -221,7 +264,7 @@ export function Converter() {
   const longText = result
     ? !fitsInUrl(composeText(promptText, result.markdown))
     : false;
-  const published = result ? formatPublished(result.published) : null;
+  const published = result ? formatDate(result.published) : null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -346,6 +389,34 @@ export function Converter() {
                 <DownloadIcon />
                 .md 다운로드
               </Button>
+              {signedIn ? (
+                <Button
+                  variant={saveState === "saved" ? "secondary" : "default"}
+                  onClick={save}
+                  disabled={saveState !== "idle"}
+                >
+                  {saveState === "saving" ? (
+                    <Loader2Icon className="animate-spin" />
+                  ) : saveState === "saved" ? (
+                    <BookmarkCheckIcon />
+                  ) : (
+                    <BookmarkIcon />
+                  )}
+                  {saveState === "saving"
+                    ? "저장 중…"
+                    : saveState === "saved"
+                      ? "저장됨"
+                      : "저장"}
+                </Button>
+              ) : (
+                <Link
+                  href="/auth/login?next=/"
+                  className={buttonVariants({ variant: "default" })}
+                >
+                  <BookmarkIcon />
+                  로그인하고 저장
+                </Link>
+              )}
             </div>
 
             <Field>

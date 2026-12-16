@@ -39,8 +39,11 @@ export async function updateSession(request: NextRequest) {
   const user = data?.claims
 
   const { pathname } = request.nextUrl
-  if (!user && (pathname === '/settings' || pathname.startsWith('/settings/'))) {
-    // Only /settings is protected; send visitors to sign in and bring them back afterwards.
+  const isProtected = ['/settings', '/saved'].some(
+    (base) => pathname === base || pathname.startsWith(`${base}/`)
+  )
+  if (!user && isProtected) {
+    // /settings and /saved are protected; send visitors to sign in and bring them back afterwards.
     const url = request.nextUrl.clone()
     url.pathname = '/auth/login'
     url.search = ''
